@@ -1,0 +1,77 @@
+// Draftly data model.
+// One owner per document, zero or more collaborators via DocumentShare.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Permission {
+  VIEWER
+  EDITOR
+}
+
+model User {
+  id             String          @id @default(cuid())
+  name           String
+  email          String          @unique
+  title          String?
+  avatarColor    String          @default("#64748b")
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  ownedDocuments Document[]      @relation("DocumentOwner")
+  editedDocuments Document[]     @relation("LastEditor")
+  shares         DocumentShare[]
+  sessions       Session[]
+
+  @@index([name])
+}
+
+model Document {
+  id             String          @id @default(cuid())
+  title          String          @default("Untitled document")
+  content        Json
+  ownerId        String
+  version        Int             @default(1)
+  lastEditedById String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  owner          User            @relation("DocumentOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  lastEditedBy   User?           @relation("LastEditor", fields: [lastEditedById], references: [id], onDelete: SetNull)
+  shares         DocumentShare[]
+
+  @@index([ownerId, updatedAt])
+  @@index([updatedAt])
+  @@index([lastEditedById])
+}
+
+model DocumentShare {
+  id         String     @id @default(cuid())
+  documentId String
+  userId     String
+  permission Permission @default(VIEWER)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  document   Document   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}

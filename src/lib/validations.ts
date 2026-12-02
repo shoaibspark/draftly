@@ -1,0 +1,43 @@
+import { z } from "zod";
+
+export const tiptapDocumentSchema = z.object({
+  type: z.literal("doc"),
+  content: z.array(z.unknown()).optional(),
+});
+
+export const documentTitleSchema = z
+  .string()
+  .trim()
+  .min(1, "A title is required.")
+  .max(200, "Titles must be 200 characters or fewer.");
+
+export const createDocumentSchema = z.object({
+  title: documentTitleSchema.optional(),
+  content: tiptapDocumentSchema.optional(),
+});
+
+export const updateDocumentSchema = z
+  .object({
+    title: documentTitleSchema.optional(),
+    content: tiptapDocumentSchema.optional(),
+    version: z.number().int().positive().optional(),
+  })
+  .refine((value) => value.title !== undefined || value.content !== undefined, {
+    message: "Nothing to update.",
+  });
+
+export const shareDocumentSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Enter a valid email address."),
+  permission: z.enum(["VIEWER", "EDITOR"]),
+});
+
+export const updatePermissionSchema = z.object({
+  permission: z.enum(["VIEWER", "EDITOR"]),
+});
+
+export const loginSchema = z.object({
+  email: z.string().trim().toLowerCase().email("Choose a valid demo account."),
+});
+
+export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+export const ACCEPTED_IMPORT_EXTENSIONS = [".txt", ".md", ".markdown", ".docx"] as const;

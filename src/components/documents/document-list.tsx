@@ -206,7 +206,11 @@ export function DocumentList({
                           <MoreHorizontalIcon />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-48">
+                      <DropdownMenuContent
+                        align="end"
+                        className="w-48"
+                        onClick={(event) => event.stopPropagation()}
+                      >
                         <DropdownMenuItem
                           onSelect={() => router.push(`/documents/${document.id}`)}
                         >

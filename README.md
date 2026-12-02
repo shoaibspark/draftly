@@ -7,6 +7,22 @@ not a copy of another product.
 
 ![Stack](https://img.shields.io/badge/stack-Next.js%2016%20%7C%20TypeScript%20%7C%20PostgreSQL-1f2937)
 
+## Product screenshots
+
+![Alex and Sarah editing the same document with live collaborator cursors](docs/screenshots/live-collaboration.png)
+
+| Workspace dashboard | Version history |
+| --- | --- |
+| ![Draftly workspace with owned and shared documents](docs/screenshots/dashboard.png) | ![Document version history with preview and restore](docs/screenshots/version-history.png) |
+
+| Comments | Import a document |
+| --- | --- |
+| ![Document comments from multiple collaborators](docs/screenshots/comments.png) | ![Import dialog for supported document formats](docs/screenshots/import.png) |
+
+| Share a document | Choose collaborator permissions |
+| --- | --- |
+| ![Share dialog with the available demo accounts](docs/screenshots/sharing.png) | ![Permission menu with Viewer, Commenter, and Editor roles](docs/screenshots/sharing-permissions.png) |
+
 ## Product overview
 
 Draftly is a modern SaaS-style writing surface: a calm dashboard for your documents,
@@ -21,7 +37,7 @@ version snapshots with restore, Markdown export, polling-based presence, and liv
 co-editing with collaborator cursors over authenticated SSE. The SSE collaboration
 transport currently requires one running application instance.
 
-## Features
+## What works
 
 - **Demo authentication** with three seeded accounts, no passwords, and secure
   server-managed session cookies (token stored as a SHA-256 hash, httpOnly, SameSite).
@@ -62,6 +78,32 @@ transport currently requires one running application instance.
 - **Automated tests** (20 Vitest integration tests) covering core and advanced
   permissions, stale-write protection, formatting round-trips, comment access, version
   restoration, Markdown export, and presence expiry.
+
+## Demo accounts
+
+Choose an account from the sign-in screen; no password is required. These accounts are
+created by `npm run db:seed`:
+
+| Name | Email | Seeded access |
+| --- | --- | --- |
+| Alex Morgan | `alex@draftly.demo` | Owns *Product Strategy 2026* and *Engineering Roadmap*; owner of any document Alex creates |
+| Sarah Chen | `sarah@draftly.demo` | Editor on *Product Strategy 2026*; owns *Marketing Campaign Notes* |
+| James Wilson | `james@draftly.demo` | Viewer on *Engineering Roadmap*; owns *Q4 Planning* |
+
+Use the profile menu at the bottom of the sidebar to switch accounts. The owner can
+change collaborators between Viewer, Commenter, and Editor in the sharing dialog.
+
+## Try sharing in 30 seconds
+
+1. In a normal browser window, sign in as **Alex Morgan**, create a document, and click
+   **Share**. Add **Sarah Chen** as an *Editor* or *Viewer*.
+2. In a private window or another browser, sign in as **Sarah Chen**. The document
+   appears under **Shared with me** with Alex shown as its owner.
+3. Open it as Sarah: an *Editor* can change the content and see autosave; a *Viewer*
+   sees a read-only editor. The *Commenter* role can comment without editing the body.
+4. Sign in as **James Wilson** and open the same URL. Draftly shows **Document not
+   found** because James has no access to this new document; its contents are not
+   disclosed.
 
 ## Technology stack
 
@@ -177,18 +219,6 @@ rm -rf .next && npm run dev
 Avoid running `next build` in the same directory while `next dev` is running — both use
 `.next`, and a concurrent build can leave the dev server serving old or missing CSS.
 
-### Demo accounts
-
-| Name | Email | Purpose |
-| --- | --- | --- |
-| Alex Morgan | `alex@draftly.demo` | Owner account |
-| Sarah Chen | `sarah@draftly.demo` | Editor on *Product Strategy 2026* |
-| James Wilson | `james@draftly.demo` | Viewer on *Engineering Roadmap* |
-
-No password is required. Use the profile menu at the bottom of the sidebar to switch
-accounts at any time. The owner can change any collaborator between Viewer, Commenter,
-and Editor in the sharing dialog.
-
 ## Test commands
 
 Create an isolated test database first (the suite never touches `DATABASE_URL`):
@@ -248,16 +278,20 @@ src/generated/prisma/   generated Prisma client (gitignored)
 tests/                  Vitest integration tests (core + advanced)
 ```
 
-## Implemented vs. excluded
+## What’s incomplete or intentionally cut
 
-**Implemented:** core document workflow, three-tier sharing, document-level comments,
-automatic version snapshots with restore, Markdown export, polling-based presence, and
-live Yjs co-editing with cursor awareness over SSE.
+| Not built or limited | Current scope and trade-off |
+| --- | --- |
+| Multi-instance / serverless collaboration | Live Yjs updates and cursor awareness use in-memory SSE state and require one Node service instance. Horizontal scaling needs shared collaboration state and pub/sub. |
+| Production identity and invitations | Sign-in uses seeded demo accounts without passwords or OAuth. Sharing is limited to accounts already in the app; there are no email invitations or public links. |
+| Anchored comments and suggestions | Comments are document-level threads; comments tied to text ranges and suggestion mode are out of scope. |
+| Rich media and advanced export | Imports support `.txt`, `.md` / `.markdown`, and `.docx`; standalone attachments and PDF export are not implemented. |
+| Larger workspace features | Folders, trash, and full-text search across document bodies are not implemented. |
 
-**Intentionally excluded:** PDF export, text-range/anchored comments, suggestions,
-WebSocket transport, public link sharing, folders, trash, OAuth/passwords, multi-instance
-collaboration, and body full-text search. These are described in
-[SUBMISSION.md](./SUBMISSION.md).
+These are deliberate scope cuts for the assessment; the next improvements would be
+shared collaboration infrastructure for multi-instance deployment, followed by
+text-anchored comments and production authentication. See [SUBMISSION.md](./SUBMISSION.md)
+for the broader trade-offs and next steps.
 
 ## Further documentation
 

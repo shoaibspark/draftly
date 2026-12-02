@@ -1,6 +1,12 @@
 import type { Schema } from "@tiptap/pm/model";
 import type { JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc } from "y-prosemirror";
+import {
+  applyAwarenessUpdate,
+  Awareness,
+  encodeAwarenessUpdate,
+  removeAwarenessStates,
+} from "y-protocols/awareness";
 import * as Y from "yjs";
 
 export type SseClient = {
@@ -10,13 +16,60 @@ export type SseClient = {
   lastSeen: number;
 };
 
+type AwarenessChanges = {
+  added: number[];
+  updated: number[];
+  removed: number[];
+};
+
 const clientsByDocument = new Map<string, Set<SseClient>>();
 const ydocsByDocument = new Map<string, Y.Doc>();
 const awarenessByDocument = new Map<
   string,
-  Map<string, { update: string; updatedAt: number }>
+  {
+    awareness: Awareness;
+    clientIdsByUser: Map<string, Set<number>>;
+  }
 >();
-const AWARENESS_MAX_AGE_MS = 30_000;
+
+function getOrCreateAwareness(documentId: string) {
+  const existing = awarenessByDocument.get(documentId);
+  if (existing) return existing;
+
+  const state = {
+    awareness: new Awareness(new Y.Doc()),
+    clientIdsByUser: new Map<string, Set<number>>(),
+  };
+  state.awareness.on("update", (changes: AwarenessChanges, origin: unknown) => {
+    if (changes.removed.length === 0) return;
+
+    for (const [userId, clientIds] of state.clientIdsByUser) {
+      for (const clientId of changes.removed) clientIds.delete(clientId);
+      if (clientIds.size === 0) state.clientIdsByUser.delete(userId);
+    }
+
+    const shouldBroadcast = origin === "timeout" || (
+      typeof origin === "object" &&
+      origin !== null &&
+      "excludeUserId" in origin
+    );
+    if (!shouldBroadcast) return;
+
+    const update = Buffer.from(
+      encodeAwarenessUpdate(state.awareness, changes.removed),
+    ).toString("base64");
+    const excludeUserId =
+      typeof origin === "object" &&
+      origin !== null &&
+      "excludeUserId" in origin &&
+      typeof origin.excludeUserId === "string"
+        ? origin.excludeUserId
+        : undefined;
+    broadcastMessage(documentId, { type: "awareness", update }, excludeUserId);
+  });
+  awarenessByDocument.set(documentId, state);
+  return state;
+}
 
 export function getOrCreateDocumentState(
   documentId: string,
@@ -48,17 +101,19 @@ export function registerClient(
     type: "sync",
     update: Buffer.from(Y.encodeStateAsUpdate(ydoc)).toString("base64"),
   });
-  const awareness = awarenessByDocument.get(documentId);
-  if (awareness) {
-    const now = Date.now();
-    for (const [userId, state] of awareness) {
-      if (now - state.updatedAt > AWARENESS_MAX_AGE_MS) {
-        awareness.delete(userId);
-      } else if (userId !== client.userId) {
-        sendMessage(client, { type: "awareness", update: state.update });
+  const awarenessState = awarenessByDocument.get(documentId);
+  if (awarenessState) {
+    for (const [userId, clientIds] of awarenessState.clientIdsByUser) {
+      if (userId === client.userId) continue;
+      for (const clientId of clientIds) {
+        if (awarenessState.awareness.states.has(clientId)) {
+          const update = Buffer.from(
+            encodeAwarenessUpdate(awarenessState.awareness, [clientId]),
+          ).toString("base64");
+          sendMessage(client, { type: "awareness", update });
+        }
       }
     }
-    if (awareness.size === 0) awarenessByDocument.delete(documentId);
   }
 }
 
@@ -96,12 +151,47 @@ export function broadcastAwareness(
   userId: string,
   update: string,
 ): void {
-  let awareness = awarenessByDocument.get(documentId);
-  if (!awareness) {
-    awareness = new Map();
-    awarenessByDocument.set(documentId, awareness);
+  const state = getOrCreateAwareness(documentId);
+  const changes = { added: [] as number[], updated: [] as number[], removed: [] as number[] };
+  const onUpdate = (
+    updateChanges: typeof changes,
+    origin: unknown,
+  ) => {
+    if (origin !== userId) return;
+    changes.added.push(...updateChanges.added);
+    changes.updated.push(...updateChanges.updated);
+    changes.removed.push(...updateChanges.removed);
+  };
+  state.awareness.on("update", onUpdate);
+  try {
+    applyAwarenessUpdate(state.awareness, Buffer.from(update, "base64"), userId);
+  } finally {
+    state.awareness.off("update", onUpdate);
   }
-  awareness.set(userId, { update, updatedAt: Date.now() });
+
+  const clientIds = state.clientIdsByUser.get(userId) ?? new Set<number>();
+  const activeClientIds = new Set(
+    [...changes.added, ...changes.updated].filter((clientId) =>
+      state.awareness.states.has(clientId),
+    ),
+  );
+  const staleClientIds = [...clientIds].filter(
+    (clientId) =>
+      !activeClientIds.has(clientId) && state.awareness.states.has(clientId),
+  );
+  if (staleClientIds.length > 0) {
+    removeAwarenessStates(state.awareness, staleClientIds, {
+      excludeUserId: userId,
+    });
+  }
+  for (const clientId of changes.removed) clientIds.delete(clientId);
+  for (const clientId of activeClientIds) clientIds.add(clientId);
+  if (clientIds.size > 0) {
+    state.clientIdsByUser.set(userId, clientIds);
+  } else {
+    state.clientIdsByUser.delete(userId);
+  }
+
   broadcastMessage(documentId, { type: "awareness", update }, userId);
 }
 

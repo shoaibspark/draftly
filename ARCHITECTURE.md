@@ -238,18 +238,18 @@ replacing whole document snapshots.
 
 ### Server-side broadcast
 
-`src/lib/sse-manager.ts` maintains in-memory document states, awareness snapshots, and
+`src/lib/sse-manager.ts` maintains in-memory document states, Yjs awareness, and
 connected SSE clients per document:
 
 - `getOrCreateDocumentState(documentId, content, schema)` — creates one canonical Y.Doc
   from persisted JSON and reuses it for subsequent connections.
 - `registerClient(documentId, client, ydoc)` — adds a client and sends the current
-  document and recent awareness state.
+  document and active awareness state.
 - `unregisterClient(documentId, client)` — removes a client on disconnect.
 - `broadcastMessage(documentId, message, excludeUserId)` — sends document updates to
   connected collaborators except the sender.
-- `broadcastAwareness(documentId, userId, update)` — broadcasts cursor state and caches
-  only a short-lived copy for newly connected users.
+- `broadcastAwareness(documentId, userId, update)` — broadcasts cursor state, replaces a
+  user's stale awareness client on reconnect, and removes cursors on disconnect/expiry.
 - `cleanupStaleClients(maxAgeMs)` — removes clients that haven't been seen recently.
 
 ### Runtime and scaling

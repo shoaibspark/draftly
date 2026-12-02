@@ -17,7 +17,7 @@
 - Structured Tiptap JSON persisted to PostgreSQL (not rendered HTML).
 - Debounced autosave (900 ms) with explicit saving/saved/error states, a single in-flight
   request, queued latest content, `⌘S` flush, unload warning, and optimistic version
-  checks with `409` stale-write rejection.
+  checks with bounded backoff retries when collaborators save concurrently.
 - Rename, delete with confirmation, title search, recently-updated ordering.
 
 ### Sharing and permissions
@@ -91,6 +91,9 @@
 - Live collaboration is implemented using Yjs with Server-Sent Events (SSE) as the
   transport instead of WebSockets. The app binds Yjs to Tiptap's collaboration
   extensions, so simultaneous text edits, selections, and cursors synchronize live.
+- Remote cursors render as a blinking, avatar-colored caret with the collaborator's
+  initials badge. Reconnects replace stale awareness sessions so one user does not leave
+  duplicate cursors behind.
 - `GET /api/documents/[id]/collab` (SSE) sends the canonical current document state and
   streams subsequent document and awareness updates. `POST /api/documents/[id]/collab`
   validates access, applies Yjs document updates to the in-memory state, and broadcasts
@@ -194,16 +197,15 @@ npm run build
 
 | Check | Result |
 | --- | --- |
-| `npx tsc --noEmit` | Pass after the collaboration/editor fixes |
-| Targeted ESLint | Pass for the editor, provider, SSE manager, collaboration routes, presence indicator, and document page |
-| `npm test` | Not run in this pass: `TEST_DATABASE_URL` is not configured in the environment |
-| `npm run build` | Pass before the final `undoRedo: false` config adjustment; Next.js logged existing `connection()` prerender errors for `/api/users` and `/api/auth/session` but completed successfully |
-| Local editor smoke check | Existing document loaded and the formatting toolbar displayed Bold, Italic, Underline, lists, and heading controls; two-browser live editing still needs a manual check |
+| `npx tsc --noEmit` | Pass after the collaboration and cursor changes |
+| Targeted ESLint | Pass for the editor, provider, SSE manager, and collaboration route |
+| `npm test` | Pass: 20 tests across permissions and advanced feature coverage |
+| `npm run build` | Pass; Next.js still logs existing `connection()` prerender warnings for `/api/users` and `/api/auth/session` |
+| Local two-account smoke check | Alex and Sarah opened the shared document in separate browser sessions; edits propagated both ways, the remote caret/avatar rendered, and autosave recovered from version conflicts |
 | Live URL response | `https://draftly.shoaibnazir.dev` returned HTTP 200 from Render on 2026-12-02; this source change still needs to be deployed |
 
-Earlier application-level verification was recorded before this collaboration repair.
-Re-run the full test suite and build after setting up the environment variables and
-deploying this revision.
+The deployment URL has not yet been updated with this revision. Run a production build
+and redeploy before recording the walkthrough or submitting the live product link.
 
 ## Deployment
 

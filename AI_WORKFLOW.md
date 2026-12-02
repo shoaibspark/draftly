@@ -9,9 +9,11 @@ written to be honest about what was generated, what was changed, and what was ve
   assistant for scaffolding, code generation, refactors, debugging, and documentation. It
   ran commands locally (npm, Prisma, Docker/PostgreSQL, curl, Vitest, Next.js build) and
   inspected the resulting output.
-- No other AI services were used. No image-generation tools were used, and no screenshot
-  review was performed. Headless Chrome was driven by a temporary script (kept outside the
-  repository) for DOM-level checks and interactions.
+- **Copilot SDK in VS Code** was used for follow-up debugging and verification of the
+  collaboration transport, cursor lifecycle, and autosave behavior.
+- No image-generation tools were used. A browser automation session checked the editor in
+  two separate demo accounts and visually reviewed the remote cursor, toolbar, and
+  live-update behavior.
 
 ## Where AI accelerated development
 
@@ -57,7 +59,9 @@ comments were deliberately left out rather than stubbed.
   broadcast binary arrays that the browser parsed as base64, and initialized separate
   Yjs baselines per browser. Those paths were replaced with a validated update contract,
   one server-seeded Yjs document per running instance, collaboration-aware Tiptap editing,
-  and awareness updates for remote cursors. The rich-text toolbar was present but not
+  and awareness updates for remote cursors. Follow-up testing exposed duplicate awareness
+  states after reconnects and autosave conflicts between collaborators; cursor lifecycle
+  cleanup and bounded save retries were added. The rich-text toolbar was present but not
   mounted in the editor; it is now restored and waits for initial sync.
 
 ## AI suggestions that were modified or rejected

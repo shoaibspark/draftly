@@ -2,12 +2,16 @@ import { ApiError } from "@/lib/api";
 import { emptyContent, normalizeTiptapContent } from "@/lib/content";
 import { prisma } from "@/lib/db";
 import { assertCanEdit, getDocumentAccess } from "@/lib/permissions";
+import { canEditRole, roleFromPermission } from "@/lib/roles";
 import {
   type DocumentCollaborator,
   type DocumentDetail,
   type DocumentRole,
   type DocumentSummary,
+  type DocumentVersionDetail,
+  type DocumentVersionSummary,
   type PublicUser,
+  type SharePermission,
 } from "@/lib/types";
 
 const publicUserSelect = {
@@ -23,6 +27,13 @@ const summaryInclude = {
   lastEditedBy: { select: publicUserSelect },
   _count: { select: { shares: true } },
 } as const;
+
+/**
+ * Minimum time between automatic snapshots. Autosave already debounces
+ * keystrokes, and this interval keeps semantically similar saves from filling
+ * the history with near-identical entries.
+ */
+export const VERSION_SNAPSHOT_INTERVAL_MS = 5 * 60 * 1000;
 
 type UserShape = PublicUser;
 
@@ -51,7 +62,7 @@ function mapSummary(document: SummaryShape, role: DocumentRole): DocumentSummary
 
 function mapCollaborator(share: {
   id: string;
-  permission: "VIEWER" | "EDITOR";
+  permission: SharePermission;
   createdAt: Date;
   user: UserShape;
 }): DocumentCollaborator {
@@ -61,6 +72,68 @@ function mapCollaborator(share: {
     createdAt: share.createdAt.toISOString(),
     user: share.user,
   };
+}
+
+function mapVersion(version: {
+  id: string;
+  versionNumber: number;
+  title: string;
+  createdAt: Date;
+  author: UserShape;
+}): DocumentVersionSummary {
+  return {
+    id: version.id,
+    versionNumber: version.versionNumber,
+    title: version.title,
+    author: version.author,
+    createdAt: version.createdAt.toISOString(),
+  };
+}
+
+async function createSnapshot(documentId: string, authorId: string) {
+  const document = await prisma.document.findUnique({
+    where: { id: documentId },
+    select: { version: true, title: true, content: true },
+  });
+  if (!document) return;
+
+  try {
+    await prisma.documentVersion.create({
+      data: {
+        documentId,
+        versionNumber: document.version,
+        title: document.title,
+        content: normalizeTiptapContent(document.content),
+        authorId,
+      },
+    });
+  } catch (error) {
+    // A snapshot for this version already exists (for example when two saves
+    // land close together). History is append-only, so skipping is safe.
+    if ((error as { code?: string })?.code !== "P2002") throw error;
+  }
+}
+
+async function maybeCreateSnapshot(documentId: string, authorId: string) {
+  const [document, latest] = await Promise.all([
+    prisma.document.findUnique({
+      where: { id: documentId },
+      select: { version: true },
+    }),
+    prisma.documentVersion.findFirst({
+      where: { documentId },
+      orderBy: { versionNumber: "desc" },
+      select: { versionNumber: true, createdAt: true },
+    }),
+  ]);
+
+  if (!document) return;
+  if (latest?.versionNumber === document.version) return;
+  if (latest && Date.now() - latest.createdAt.getTime() < VERSION_SNAPSHOT_INTERVAL_MS) {
+    return;
+  }
+
+  await createSnapshot(documentId, authorId);
 }
 
 export async function listOwnedDocuments(userId: string, query?: string) {
@@ -87,7 +160,7 @@ export async function listSharedDocuments(userId: string, query?: string) {
   });
 
   return shares.map((share) =>
-    mapSummary(share.document, share.permission === "EDITOR" ? "EDITOR" : "VIEWER"),
+    mapSummary(share.document, roleFromPermission(share.permission)),
   );
 }
 
@@ -104,16 +177,17 @@ export async function listRecentDocuments(userId: string, limit = 8) {
     take: limit,
   });
 
-  return documents.map((document) =>
-    mapSummary(
+  return documents.map((document) => {
+    const ownShare = document.shares[0];
+    return mapSummary(
       document,
       document.ownerId === userId
         ? "OWNER"
-        : document.shares[0]?.permission === "EDITOR"
-          ? "EDITOR"
+        : ownShare
+          ? roleFromPermission(ownShare.permission)
           : "VIEWER",
-    ),
-  );
+    );
+  });
 }
 
 export async function getDocumentDetail(
@@ -138,9 +212,7 @@ export async function getDocumentDetail(
     document.ownerId === userId
       ? "OWNER"
       : ownShare
-        ? ownShare.permission === "EDITOR"
-          ? "EDITOR"
-          : "VIEWER"
+        ? roleFromPermission(ownShare.permission)
         : null;
 
   if (!role) return null;
@@ -166,6 +238,10 @@ export async function createDocument(
     },
     include: summaryInclude,
   });
+
+  // Every document starts history at version 1 so an early accidental edit is
+  // always recoverable.
+  await createSnapshot(document.id, userId);
 
   return mapSummary(document, "OWNER");
 }
@@ -212,6 +288,8 @@ export async function updateDocument(
     await prisma.document.update({ where: { id: documentId }, data });
   }
 
+  await maybeCreateSnapshot(documentId, userId);
+
   const updated = await getDocumentDetail(userId, documentId);
   if (!updated) {
     throw new ApiError(404, "Document not found.");
@@ -236,10 +314,119 @@ export async function deleteDocument(userId: string, documentId: string) {
   await prisma.document.delete({ where: { id: documentId } });
 }
 
+export async function listVersions(
+  userId: string,
+  documentId: string,
+): Promise<DocumentVersionSummary[]> {
+  const access = await getDocumentAccess(userId, documentId);
+  if (!access) throw new ApiError(404, "Document not found.");
+
+  const versions = await prisma.documentVersion.findMany({
+    where: { documentId },
+    include: { author: { select: publicUserSelect } },
+    orderBy: { versionNumber: "desc" },
+  });
+
+  return versions.map(mapVersion);
+}
+
+export async function getVersion(
+  userId: string,
+  documentId: string,
+  versionId: string,
+): Promise<DocumentVersionDetail> {
+  const access = await getDocumentAccess(userId, documentId);
+  if (!access) throw new ApiError(404, "Document not found.");
+
+  const version = await prisma.documentVersion.findFirst({
+    where: { id: versionId, documentId },
+    include: { author: { select: publicUserSelect } },
+  });
+  if (!version) throw new ApiError(404, "Version not found.");
+
+  return {
+    ...mapVersion(version),
+    content: version.content as DocumentVersionDetail["content"],
+  };
+}
+
+/**
+ * Restore a previous snapshot. The current state is captured first (when it
+ * has no snapshot yet), then the restored content is written as a brand-new
+ * version, so nothing disappears from history.
+ */
+export async function restoreVersion(
+  userId: string,
+  documentId: string,
+  versionId: string,
+): Promise<DocumentDetail> {
+  const access = await getDocumentAccess(userId, documentId);
+  if (!access) throw new ApiError(404, "Document not found.");
+  assertCanEdit(access.role);
+
+  const version = await prisma.documentVersion.findFirst({
+    where: { id: versionId, documentId },
+  });
+  if (!version) throw new ApiError(404, "Version not found.");
+
+  const content = normalizeTiptapContent(version.content);
+
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.document.findUniqueOrThrow({
+      where: { id: documentId },
+      select: { version: true, title: true, content: true },
+    });
+
+    // Preserve whatever the document looks like right now before overwriting.
+    await tx.documentVersion.upsert({
+      where: {
+        documentId_versionNumber: { documentId, versionNumber: current.version },
+      },
+      create: {
+        documentId,
+        versionNumber: current.version,
+        title: current.title,
+        content: normalizeTiptapContent(current.content),
+        authorId: userId,
+      },
+      update: {},
+    });
+
+    await tx.document.update({
+      where: { id: documentId },
+      data: {
+        title: version.title,
+        content,
+        lastEditedById: userId,
+        version: { increment: 1 },
+      },
+    });
+
+    const restored = await tx.document.findUniqueOrThrow({
+      where: { id: documentId },
+      select: { version: true },
+    });
+
+    await tx.documentVersion.create({
+      data: {
+        documentId,
+        versionNumber: restored.version,
+        title: version.title,
+        content,
+        authorId: userId,
+      },
+    });
+  });
+
+  const updated = await getDocumentDetail(userId, documentId);
+  if (!updated) throw new ApiError(404, "Document not found.");
+  return updated;
+}
+
 export async function addCollaborator(
   userId: string,
   documentId: string,
-  input: { email: string; permission: "VIEWER" | "EDITOR" },
+  input: { email: string; permission: SharePermission },
 ) {
   return prisma
     .$transaction(async (tx) => {
@@ -287,7 +474,7 @@ export async function updateCollaboratorPermission(
   userId: string,
   documentId: string,
   shareId: string,
-  permission: "VIEWER" | "EDITOR",
+  permission: SharePermission,
 ) {
   return prisma.$transaction(async (tx) => {
     const document = await tx.document.findUnique({
@@ -369,3 +556,5 @@ export async function listDemoAccounts() {
     select: publicUserSelect,
   });
 }
+
+export { canEditRole };

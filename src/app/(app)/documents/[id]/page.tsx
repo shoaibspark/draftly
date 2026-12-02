@@ -34,5 +34,5 @@ export default async function DocumentPage({
 
   if (!document) notFound();
 
-  return <DocumentEditor document={document} />;
+  return <DocumentEditor key={document.id} document={document} currentUser={user} />;
 }

@@ -34,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { PERMISSION_LABEL, canEditRole } from "@/lib/roles";
 import type { DocumentSummary } from "@/lib/types";
 import { formatRelativeDate } from "@/lib/utils";
 
@@ -126,11 +127,7 @@ export function DocumentList({
           <TableBody>
             {documents.map((document) => {
               const roleLabel =
-                document.role === "OWNER"
-                  ? null
-                  : document.role === "EDITOR"
-                    ? "Editor"
-                    : "Viewer";
+                document.role === "OWNER" ? null : PERMISSION_LABEL[document.role];
 
               return (
                 <TableRow
@@ -216,7 +213,7 @@ export function DocumentList({
                           <EyeIcon className="size-4" />
                           Open document
                         </DropdownMenuItem>
-                        {document.role !== "VIEWER" ? (
+                        {canEditRole(document.role) ? (
                           <DropdownMenuItem onSelect={() => setRenameTarget(document)}>
                             <PencilIcon className="size-4" />
                             Rename

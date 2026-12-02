@@ -214,6 +214,22 @@ async function main() {
       },
       create: document,
     });
+
+    // Give every seeded document a baseline snapshot. Existing snapshots are
+    // left untouched so reseeding never rewrites history.
+    await prisma.documentVersion.upsert({
+      where: {
+        documentId_versionNumber: { documentId: document.id, versionNumber: 1 },
+      },
+      update: {},
+      create: {
+        documentId: document.id,
+        versionNumber: 1,
+        title: document.title,
+        content: document.content,
+        authorId: document.ownerId,
+      },
+    });
   }
 
   const shares: { documentId: string; userId: string; permission: Permission }[] = [
@@ -230,7 +246,7 @@ async function main() {
   }
 
   console.log(
-    `Seeded ${3} users, ${documents.length} documents and ${shares.length} sharing records.`,
+    `Seeded 3 users, ${documents.length} documents, their baseline versions and ${shares.length} sharing records.`,
   );
 }
 

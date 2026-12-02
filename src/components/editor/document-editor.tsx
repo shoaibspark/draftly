@@ -2,29 +2,41 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { EditorContent, useEditor } from "@tiptap/react";
 import {
   ArrowLeftIcon,
   CheckIcon,
   ChevronRightIcon,
   CloudOffIcon,
+  DownloadIcon,
   EyeIcon,
+  HistoryIcon,
   Loader2Icon,
+  MessageSquareIcon,
   Share2Icon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import { ShareDialog } from "@/components/documents/share-dialog";
+import { CommentsPanel } from "@/components/editor/comments-panel";
 import { EditorToolbar } from "@/components/editor/editor-toolbar";
+
+import { PresenceIndicator } from "@/components/editor/presence-indicator";
+import { VersionHistoryDialog } from "@/components/editor/version-history-dialog";
 import { UserAvatar } from "@/components/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import Collaboration from "@tiptap/extension-collaboration";
+import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { createEditorExtensions } from "@/lib/editor-extensions";
+import { YjsSseProvider } from "@/lib/yjs-sse-provider";
+import { canCommentRole, canEditRole } from "@/lib/roles";
 import type { JSONContent } from "@tiptap/react";
-import type { DocumentDetail } from "@/lib/types";
+import type { DocumentDetail, PublicUser } from "@/lib/types";
 import { cn, formatRelativeDate, wordCountFromText } from "@/lib/utils";
 
 type SaveStatus = "saved" | "dirty" | "saving" | "error";
-
 type SavePayload = { title: string; content: JSONContent };
 
 function textFromContent(node: JSONContent): string {
@@ -56,8 +68,7 @@ function SaveIndicator({
   if (status === "saving") {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-        <Loader2Icon className="size-3.5 animate-spin" />
-        Saving...
+        <Loader2Icon className="size-3.5 animate-spin" /> Saving...
       </span>
     );
   }
@@ -70,8 +81,7 @@ function SaveIndicator({
         title={error ?? undefined}
         className="inline-flex items-center gap-1.5 rounded-sm text-xs text-destructive hover:underline"
       >
-        <CloudOffIcon className="size-3.5" />
-        Save failed — retry
+        <CloudOffIcon className="size-3.5" /> Save failed — retry
       </button>
     );
   }
@@ -89,14 +99,21 @@ function SaveIndicator({
       className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
       title={`Last saved ${new Date(lastSavedAt).toLocaleTimeString()}`}
     >
-      <CheckIcon className="size-3.5" />
-      Saved
+      <CheckIcon className="size-3.5" /> Saved
     </span>
   );
 }
 
-export function DocumentEditor({ document }: { document: DocumentDetail }) {
-  const canEdit = document.role !== "VIEWER";
+export function DocumentEditor({
+  document,
+  currentUser,
+}: {
+  document: DocumentDetail;
+  currentUser: PublicUser;
+}) {
+  const router = useRouter();
+  const canEdit = canEditRole(document.role);
+  const canComment = canCommentRole(document.role);
   const isOwner = document.role === "OWNER";
 
   const [title, setTitle] = React.useState(document.title);
@@ -107,9 +124,14 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
     wordCountFromText(textFromContent(document.content)),
   );
   const [shareOpen, setShareOpen] = React.useState(false);
+  const [commentsOpen, setCommentsOpen] = React.useState(false);
+  const [historyOpen, setHistoryOpen] = React.useState(false);
+  const [exporting, setExporting] = React.useState(false);
+  const [collabReady, setCollabReady] = React.useState(false);
 
   const titleRef = React.useRef(document.title);
   const versionRef = React.useRef(document.version);
+  const serverVersionRef = React.useRef(document.version);
   const savedRef = React.useRef(
     JSON.stringify({ title: document.title, content: document.content }),
   );
@@ -117,7 +139,7 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
   const inFlightRef = React.useRef(false);
   const failedRef = React.useRef(false);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const editorRef = React.useRef<ReturnType<typeof useEditor>>(null);
+  const editorRef = React.useRef<ReturnType<typeof useEditor> | null>(null);
   const saveNowRef = React.useRef<() => void>(() => undefined);
 
   const flush = React.useCallback(async () => {
@@ -141,29 +163,35 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
     setSaveError(null);
 
     try {
-      let response = await sendSave(document.id, payload, versionRef.current);
+      let response: Response | null = null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        response = await sendSave(document.id, payload, versionRef.current);
+        if (response.status !== 409 || attempt === 4) break;
 
-      // Another tab or collaborator saved first. Re-sync the version and retry
-      // with this editor's latest content rather than overwriting blindly.
-      if (response.status === 409) {
         const latest = await fetch(`/api/documents/${document.id}`, {
           credentials: "same-origin",
         });
-        if (latest.ok) {
-          const data = (await latest.json()) as { document?: { version?: number } };
-          if (data.document?.version) {
-            versionRef.current = data.document.version;
-            response = await sendSave(document.id, payload, versionRef.current);
-          }
+        if (!latest.ok) {
+          throw new Error("Could not check the latest document version.");
         }
+
+        const data = (await latest.json()) as { document?: { version?: number } };
+        if (typeof data.document?.version !== "number") {
+          throw new Error("The latest document version was unavailable.");
+        }
+        versionRef.current = data.document.version;
+        const backoffMs = Math.min(50 * 2 ** attempt, 400);
+        await new Promise((resolve) =>
+          setTimeout(resolve, backoffMs + Math.floor(Math.random() * 100)),
+        );
       }
 
-      const data = (await response.json().catch(() => ({}))) as {
+      const data = (await response?.json().catch(() => ({}))) as {
         error?: string;
         document?: DocumentDetail;
       };
 
-      if (!response.ok || !data.document) {
+      if (!response?.ok || !data.document) {
         throw new Error(data.error ?? "Could not save changes.");
       }
 
@@ -190,7 +218,7 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
 
   const scheduleSave = React.useCallback(() => {
     const currentEditor = editorRef.current;
-    if (!currentEditor) return;
+    if (!currentEditor || !collabReady) return;
 
     pendingRef.current = {
       title: titleRef.current.trim() || "Untitled document",
@@ -201,14 +229,53 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
 
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => saveNowRef.current(), 900);
-  }, []);
+  }, [collabReady]);
+
+  const provider = React.useMemo(
+    () => new YjsSseProvider(document.id),
+    [document.id],
+  );
+  const ydoc = provider.getYdoc();
 
   const editor = useEditor({
-    extensions: createEditorExtensions({
-      placeholder: "Start writing. Your changes save automatically.",
-    }),
-    content: document.content,
-    editable: canEdit,
+    extensions: [
+      ...createEditorExtensions({
+        placeholder: canEdit
+          ? "Start writing. Your changes save automatically."
+          : "This document is read-only.",
+      }),
+      Collaboration.configure({ document: ydoc }),
+      CollaborationCaret.configure({
+        provider,
+        user: { name: currentUser.name, color: currentUser.avatarColor },
+        render: (user) => {
+          const caret = window.document.createElement("span");
+          caret.classList.add("collaboration-carets__caret");
+          caret.style.borderColor = user.color;
+
+          const avatar = window.document.createElement("span");
+          avatar.classList.add("collaboration-carets__avatar");
+          avatar.style.backgroundColor = user.color;
+          avatar.textContent = String(user.name ?? "?")
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part: string) => part[0] ?? "")
+            .join("")
+            .toUpperCase();
+          avatar.setAttribute("aria-label", String(user.name ?? "Collaborator"));
+          caret.append(avatar);
+
+          return caret;
+        },
+        selectionRender: (user) => ({
+          class: "collaboration-carets__selection",
+          style: `--collaboration-caret-color: ${user.color}`,
+          "data-user": user.name,
+        }),
+      }),
+    ],
+    editable: false,
     immediatelyRender: false,
     editorProps: {
       attributes: {
@@ -225,6 +292,42 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
   React.useEffect(() => {
     editorRef.current = editor;
   }, [editor]);
+
+  React.useEffect(() => {
+    provider.setOnSynced(() => {
+      setCollabReady(true);
+      editorRef.current?.setEditable(canEdit);
+    });
+    provider.setupUpdateListener();
+    provider.connect();
+
+    return () => {
+      provider.setOnSynced(() => undefined);
+      provider.disconnect();
+    };
+  }, [canEdit, provider]);
+
+  React.useEffect(() => {
+    if (collabReady && titleRef.current !== document.title) scheduleSave();
+  }, [collabReady, document.title, scheduleSave]);
+
+  // A restore refreshes the server component with a newer document version.
+  React.useEffect(() => {
+    if (document.version === serverVersionRef.current) return;
+    serverVersionRef.current = document.version;
+    if (!editorRef.current || document.version === versionRef.current) return;
+
+    versionRef.current = document.version;
+    titleRef.current = document.title;
+    editorRef.current!.commands.setContent(document.content);
+    setTitle(document.title);
+    setWordCount(wordCountFromText(editorRef.current!.getText()));
+    savedRef.current = JSON.stringify({ title: document.title, content: document.content });
+    pendingRef.current = null;
+    failedRef.current = false;
+    setStatus("saved");
+    setLastSavedAt(document.updatedAt);
+  }, [document.version, document.title, document.content, document.updatedAt, editorRef]);
 
   React.useEffect(() => {
     return () => {
@@ -273,8 +376,38 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
     void flush();
   }
 
+  async function exportMarkdown() {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const response = await fetch(`/api/documents/${document.id}/export?format=md`, {
+        credentials: "same-origin",
+      });
+
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? "Could not export this document.");
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "document.md";
+      const url = URL.createObjectURL(blob);
+      const link = window.document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("Markdown export downloaded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not export this document.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
-    <>
+    < >
       <div className="min-h-svh bg-workspace">
         <div className="sticky top-14 z-20 border-b border-border bg-background/90 backdrop-blur lg:top-0">
           <div className="flex h-14 items-center gap-1.5 px-3 sm:px-5">
@@ -292,12 +425,18 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
                 Documents
               </Link>
               <ChevronRightIcon className="hidden size-3.5 text-muted-foreground/60 sm:block" />
-              <span className="max-w-[52vw] truncate font-medium sm:max-w-[260px]">
+              <span className="max-w-[40vw] truncate font-medium sm:max-w-[240px]">
                 {title.trim() || "Untitled document"}
               </span>
             </div>
 
-            <div className="ml-auto flex shrink-0 items-center gap-2">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <PresenceIndicator
+                documentId={document.id}
+                currentUser={currentUser}
+                editing={canEdit && status !== "saved"}
+              />
+
               {canEdit ? (
                 <SaveIndicator
                   status={status}
@@ -306,11 +445,51 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
                   lastSavedAt={lastSavedAt}
                 />
               ) : (
-                <Badge variant="muted" className="gap-1">
-                  <EyeIcon className="size-3" />
-                  View only
+                <Badge variant="muted" className="hidden gap-1 sm:inline-flex">
+                  {canComment ? (
+                    <>
+                      <MessageSquareIcon className="size-3" /> Comment only
+                    </>
+                  ) : (
+                    <>
+                      <EyeIcon className="size-3" /> View only
+                    </>
+                  )}
                 </Badge>
               )}
+
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Comments"
+                title="Comments"
+                className="text-muted-foreground"
+                onClick={() => setCommentsOpen(true)}
+              >
+                <MessageSquareIcon />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Version history"
+                title="Version history"
+                className="text-muted-foreground"
+                onClick={() => setHistoryOpen(true)}
+              >
+                <HistoryIcon />
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => void exportMarkdown()}
+                disabled={exporting}
+                title="Export as Markdown"
+              >
+                {exporting ? <Loader2Icon className="animate-spin" /> : <DownloadIcon />}
+                <span className="hidden xl:inline">Export</span>
+              </Button>
 
               <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}>
                 <Share2Icon />
@@ -318,17 +497,16 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
               </Button>
             </div>
           </div>
-
-          {canEdit && editor ? (
-            <div className="border-t border-border/60 px-2 py-1.5 sm:px-4">
-              <EditorToolbar editor={editor} />
-            </div>
-          ) : null}
         </div>
 
         <div className="px-3 py-6 sm:px-6 lg:py-10">
           <div className="mx-auto w-full max-w-[840px]">
             <div className="rounded-lg border border-border bg-page shadow-sm">
+              {editor ? (
+                <div className="border-b border-border px-4 py-2 sm:px-8">
+                  <EditorToolbar editor={editor} disabled={!canEdit || !collabReady} />
+                </div>
+              ) : null}
               <div className="px-6 pt-8 pb-5 sm:px-12 sm:pt-12 lg:px-16">
                 {canEdit ? (
                   <input
@@ -367,15 +545,22 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
                     <>
                       <span aria-hidden>·</span>
                       <span>
-                        {document.collaborators.length}{" "}
+                        {document.collaborators.length + ' '}
                         {document.collaborators.length === 1 ? "collaborator" : "collaborators"}
                       </span>
                     </>
                   ) : null}
                   {!canEdit ? (
                     <Badge variant="muted" className="ml-1 gap-1">
-                      <EyeIcon className="size-3" />
-                      Read-only access
+                      {canComment ? (
+                        <>
+                          <MessageSquareIcon className="size-3" /> Comment-only access
+                        </>
+                      ) : (
+                        <>
+                          <EyeIcon className="size-3" /> Read-only access
+                        </>
+                      )}
                     </Badge>
                   ) : null}
                 </div>
@@ -384,18 +569,12 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
               <div
                 className={cn(
                   "draftly-editor px-6 pb-16 sm:px-12 lg:px-16",
-                  !canEdit && "cursor-text",
+                  !canEdit && "cursor-default",
                 )}
               >
                 <EditorContent editor={editor} />
               </div>
             </div>
-
-            <p className="mt-4 text-center text-[11px] text-muted-foreground">
-              {canEdit
-                ? "Draftly saves your work automatically. Press ⌘S to save now."
-                : `${document.owner.name} shared this document with you as a viewer.`}
-            </p>
           </div>
         </div>
       </div>
@@ -405,6 +584,22 @@ export function DocumentEditor({ document }: { document: DocumentDetail }) {
         open={shareOpen}
         onOpenChange={setShareOpen}
         canManage={isOwner}
+      />
+
+      <CommentsPanel
+        documentId={document.id}
+        currentUser={currentUser}
+        role={document.role}
+        open={commentsOpen}
+        onOpenChange={setCommentsOpen}
+      />
+
+      <VersionHistoryDialog
+        documentId={document.id}
+        canRestore={canEdit}
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        onRestored={() => router.refresh()}
       />
     </>
   );

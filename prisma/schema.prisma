@@ -13,7 +13,13 @@ datasource db {
 
 enum Permission {
   VIEWER
+  COMMENTER
   EDITOR
+}
+
+enum PresenceMode {
+  VIEWING
+  EDITING
 }
 
 model User {
@@ -28,6 +34,9 @@ model User {
   editedDocuments Document[]     @relation("LastEditor")
   shares         DocumentShare[]
   sessions       Session[]
+  comments       DocumentComment[] @relation("CommentAuthor")
+  versions       DocumentVersion[] @relation("VersionAuthor")
+  presences      DocumentPresence[]
 
   @@index([name])
 }
@@ -44,6 +53,9 @@ model Document {
   owner          User            @relation("DocumentOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   lastEditedBy   User?           @relation("LastEditor", fields: [lastEditedById], references: [id], onDelete: SetNull)
   shares         DocumentShare[]
+  comments       DocumentComment[]
+  versions       DocumentVersion[]
+  presences      DocumentPresence[]
 
   @@index([ownerId, updatedAt])
   @@index([updatedAt])
@@ -62,6 +74,51 @@ model DocumentShare {
 
   @@unique([documentId, userId])
   @@index([userId])
+}
+
+model DocumentComment {
+  id         String    @id @default(cuid())
+  documentId String
+  authorId   String
+  content    String
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  document   Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  author     User      @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, createdAt])
+  @@index([authorId])
+}
+
+model DocumentVersion {
+  id            String   @id @default(cuid())
+  documentId    String
+  versionNumber Int
+  title         String
+  content       Json
+  authorId      String
+  createdAt     DateTime @default(now())
+  document      Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  author        User     @relation("VersionAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, createdAt])
+  @@index([authorId])
+}
+
+model DocumentPresence {
+  id         String       @id @default(cuid())
+  documentId String
+  userId     String
+  mode       PresenceMode @default(VIEWING)
+  lastSeenAt DateTime     @default(now())
+  document   Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, userId])
+  @@index([documentId, lastSeenAt])
+  @@index([lastSeenAt])
 }
 
 model Session {

@@ -26,13 +26,38 @@ export const updateDocumentSchema = z
     message: "Nothing to update.",
   });
 
+export const sharePermissionSchema = z.enum(["VIEWER", "COMMENTER", "EDITOR"]);
+
 export const shareDocumentSchema = z.object({
   email: z.string().trim().toLowerCase().email("Enter a valid email address."),
-  permission: z.enum(["VIEWER", "EDITOR"]),
+  permission: sharePermissionSchema,
 });
 
 export const updatePermissionSchema = z.object({
-  permission: z.enum(["VIEWER", "EDITOR"]),
+  permission: sharePermissionSchema,
+});
+
+export const commentContentSchema = z
+  .string()
+  .trim()
+  .min(1, "Write a comment first.")
+  .max(2000, "Comments must be 2000 characters or fewer.");
+
+export const createCommentSchema = z.object({
+  content: commentContentSchema,
+});
+
+export const updateCommentSchema = z
+  .object({
+    content: commentContentSchema.optional(),
+    resolved: z.boolean().optional(),
+  })
+  .refine((value) => value.content !== undefined || value.resolved !== undefined, {
+    message: "Nothing to update.",
+  });
+
+export const presenceSchema = z.object({
+  editing: z.boolean().optional(),
 });
 
 export const loginSchema = z.object({

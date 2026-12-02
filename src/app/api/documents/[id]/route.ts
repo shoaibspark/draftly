@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 
 import { ApiError, errorResponse, parseJson } from "@/lib/api";
 import { requireUser } from "@/lib/auth";
-import { deleteDocument, getDocumentDetail, updateDocument } from "@/lib/documents";
+import {
+  deleteDocument,
+  getDocumentDetail,
+  updateDocument,
+} from "@/lib/documents";
 import { updateDocumentSchema } from "@/lib/validations";
 
 type RouteContext = { params: Promise<{ id: string }> };

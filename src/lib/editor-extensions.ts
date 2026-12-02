@@ -6,6 +6,7 @@ export function createEditorExtensions(options: { placeholder?: string } = {}) {
   return [
     StarterKit.configure({
       heading: { levels: [1, 2, 3] },
+      undoRedo: false,
       link: {
         openOnClick: false,
         autolink: true,

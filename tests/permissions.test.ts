@@ -28,6 +28,9 @@ async function createUser(name: string, email: string) {
 
 async function resetDatabase() {
   await prisma.session.deleteMany();
+  await prisma.documentComment.deleteMany();
+  await prisma.documentVersion.deleteMany();
+  await prisma.documentPresence.deleteMany();
   await prisma.documentShare.deleteMany();
   await prisma.document.deleteMany();
   await prisma.user.deleteMany();

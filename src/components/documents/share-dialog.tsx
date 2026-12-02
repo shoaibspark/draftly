@@ -32,15 +32,26 @@ import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch } from "@/lib/client-api";
-import type { DocumentCollaborator, DocumentDetail, PublicUser } from "@/lib/types";
+import {
+  PERMISSION_DESCRIPTION,
+  PERMISSION_LABEL,
+  SHARE_PERMISSIONS,
+} from "@/lib/roles";
+import type {
+  DocumentCollaborator,
+  DocumentDetail,
+  PublicUser,
+  SharePermission,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-type Permission = "VIEWER" | "EDITOR";
+type Permission = SharePermission;
 
-const PERMISSION_LABEL: Record<Permission, string> = {
-  VIEWER: "Viewer",
-  EDITOR: "Editor",
-};
+function permissionAction(permission: Permission) {
+  if (permission === "EDITOR") return "edit this document";
+  if (permission === "COMMENTER") return "comment on this document";
+  return "view this document";
+}
 
 function PermissionMenu({
   value,
@@ -54,29 +65,26 @@ function PermissionMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
-        <Button variant="outline" size="sm" className="h-8 w-[104px] justify-between font-normal">
+        <Button variant="outline" size="sm" className="h-8 w-[112px] justify-between font-normal">
           {PERMISSION_LABEL[value]}
           <svg viewBox="0 0 12 12" className="size-2.5 opacity-50" aria-hidden>
             <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" />
           </svg>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuLabel>Permission</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => onChange("VIEWER")}>
-          <span className="flex-1">
-            <span className="block text-sm">Viewer</span>
-            <span className="block text-xs text-muted-foreground">Can view only</span>
-          </span>
-          {value === "VIEWER" ? <CheckIcon className="size-4" /> : null}
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onChange("EDITOR")}>
-          <span className="flex-1">
-            <span className="block text-sm">Editor</span>
-            <span className="block text-xs text-muted-foreground">Can edit content</span>
-          </span>
-          {value === "EDITOR" ? <CheckIcon className="size-4" /> : null}
-        </DropdownMenuItem>
+        {SHARE_PERMISSIONS.map((option) => (
+          <DropdownMenuItem key={option} onSelect={() => onChange(option)}>
+            <span className="flex-1">
+              <span className="block text-sm">{PERMISSION_LABEL[option]}</span>
+              <span className="block text-xs text-muted-foreground">
+                {PERMISSION_DESCRIPTION[option]}
+              </span>
+            </span>
+            {value === option ? <CheckIcon className="size-4" /> : null}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -164,7 +172,7 @@ export function ShareDialog({
         method: "POST",
         body: JSON.stringify({ email: pendingUser.email, permission }),
       });
-      toast.success(`${pendingUser.name} can now ${permission === "EDITOR" ? "edit" : "view"} this document`);
+      toast.success(`${pendingUser.name} can now ${permissionAction(permission)}`);
       setPendingUser(null);
       setQuery("");
       await loadDocument();
@@ -412,11 +420,12 @@ export function ShareDialog({
 
             <Separator />
 
-            <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-              <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
-              Viewers can read this document but cannot change it. Editors can update the title
-              and content. Only the owner can manage access or delete the document.
-            </p>
+                  <p className="flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                    <ShieldCheckIcon className="mt-0.5 size-3.5 shrink-0" />
+                    Viewers can read the document and its comments. Commenters can also add and
+                    resolve comments. Editors can update the title and content. Only the owner can
+                    manage access or delete the document.
+                  </p>
           </div>
         ) : null}
       </DialogContent>

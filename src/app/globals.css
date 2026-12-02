@@ -257,6 +257,58 @@
   opacity: 0.7;
 }
 
+.draftly-editor .collaboration-carets__caret {
+  position: relative;
+  display: inline-block;
+  height: 1.15em;
+  vertical-align: text-bottom;
+  border-left: 2px solid;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+  animation: collaboration-caret-blink 1s step-end infinite;
+}
+
+.draftly-editor .collaboration-carets__avatar {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 0.15rem);
+  left: 50%;
+  display: grid;
+  width: 1.15rem;
+  height: 1.15rem;
+  transform: translateX(-50%);
+  place-items: center;
+  border: 2px solid var(--background);
+  border-radius: 9999px;
+  color: white;
+  font-family: var(--font-sans);
+  font-size: 0.5rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.draftly-editor .collaboration-carets__selection {
+  background-color: color-mix(
+    in srgb,
+    var(--collaboration-caret-color, #6366f1) 18%,
+    transparent
+  );
+}
+
+@keyframes collaboration-caret-blink {
+  50% {
+    border-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .draftly-editor .collaboration-carets__caret {
+    animation: none;
+  }
+}
+
 /* Thin, unobtrusive scrollbars in the workspace */
 .thin-scrollbar {
   scrollbar-width: thin;

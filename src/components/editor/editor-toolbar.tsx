@@ -86,7 +86,13 @@ const HEADING_LABELS: Record<number, string> = {
   3: "Heading 3",
 };
 
-export function EditorToolbar({ editor }: { editor: Editor }) {
+export function EditorToolbar({
+  editor,
+  disabled = false,
+}: {
+  editor: Editor;
+  disabled?: boolean;
+}) {
   const [linkOpen, setLinkOpen] = React.useState(false);
   const [linkUrl, setLinkUrl] = React.useState("");
   const [linkError, setLinkError] = React.useState<string | null>(null);
@@ -159,7 +165,11 @@ export function EditorToolbar({ editor }: { editor: Editor }) {
     );
 
   return (
-    <div className="flex flex-wrap items-center gap-0.5">
+    <fieldset
+      disabled={disabled}
+      aria-label="Formatting"
+      className="m-0 flex min-w-0 flex-wrap items-center gap-0.5 border-0 p-0 disabled:opacity-50"
+    >
       <ToolbarButton
         label="Undo"
         disabled={!state.canUndo}
@@ -351,6 +361,6 @@ export function EditorToolbar({ editor }: { editor: Editor }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </fieldset>
   );
 }

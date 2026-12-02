@@ -1,5 +1,6 @@
 import { ApiError } from "@/lib/api";
 import { prisma } from "@/lib/db";
+import { canCommentRole, canEditRole, roleFromPermission } from "@/lib/roles";
 import type { DocumentRole } from "@/lib/types";
 
 /**
@@ -25,19 +26,21 @@ export async function getDocumentAccess(userId: string, documentId: string) {
   const share = document.shares[0];
   if (!share) return null;
 
-  return {
-    document,
-    role: (share.permission === "EDITOR" ? "EDITOR" : "VIEWER") as DocumentRole,
-  };
+  return { document, role: roleFromPermission(share.permission) };
 }
 
-export function canEdit(role: DocumentRole) {
-  return role === "OWNER" || role === "EDITOR";
-}
+export const canEdit = canEditRole;
+export const canComment = canCommentRole;
 
 export function assertCanEdit(role: DocumentRole) {
-  if (!canEdit(role)) {
-    throw new ApiError(403, "You have view-only access to this document.");
+  if (!canEditRole(role)) {
+    throw new ApiError(403, "You don't have permission to edit this document.");
+  }
+}
+
+export function assertCanComment(role: DocumentRole) {
+  if (!canCommentRole(role)) {
+    throw new ApiError(403, "You have view-only access to this document's comments.");
   }
 }
 
